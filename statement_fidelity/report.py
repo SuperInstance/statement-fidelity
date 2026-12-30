@@ -1,157 +1,133 @@
-"""Render a result dict as Markdown. JSON is plain json.dumps."""
+"""Render an audit report as Markdown. The JSON report is plain json.dumps."""
 
-import json
+DETECTOR_TITLES = {
+    "restatement": "Restatement detectors",
+    "bundled_hypothesis": "Bundled-hypothesis detectors",
+    "vacuity": "Vacuity detectors",
+    "escape_hatch": "Escape-hatch detectors",
+}
+
+DETECTOR_BLURB = {
+    "restatement":
+        "Statements that are not the claim they are named for: type_of% "
+        "wrappers, proof terms that replay a hypothesis, statements that are "
+        "another declaration's type.",
+    "bundled_hypothesis":
+        "Prop definitions that package a conjunction or an existential and are "
+        "then used as a hypothesis (the bundled-Prop pattern) or asserted "
+        "as a conclusion.",
+    "vacuity":
+        "Empty quantifiers, empty carriers, tautological conjuncts, False "
+        "hypotheses and True conclusions.",
+    "escape_hatch":
+        "sorry, axiom, native_decide, unsafe, skipKernelTC, Classical.epsilon "
+        "used as an assertion, and the softer option surface.",
+}
 
 
 def render_markdown(res):
     meta = res["meta"]
+    summ = res["summary"]
     lines = []
     a = lines.append
-    a("# statement-fidelity — %s" % meta["input_basename"])
+    a("# statement-fidelity -- formal-claim audit")
     a("")
     a("- **tool**: statement-fidelity v%s (stdlib-only Python)" % meta["version"])
-    a("- **input**: %s" % meta["input_file"])
-    a("- **input sha256**: %s" % meta["input_sha256"])
+    a("- **schema**: %s" % res["schema"])
+    a("- **generated (UTC)**: %s" % meta["generated_utc"])
+    a("- **inputs**: %s" % (", ".join(meta["inputs"]) or "-"))
     a("- **name resolution**: %s" % meta["name_resolution"])
     a("")
-    a("> Structural probe battery, **not a proof checker**. Never asserts a statement is")
-    a("> faithful or vacuous; degeneracy findings are candidates for a human reader.")
+    a("> This is a structural probe battery, **not a proof checker**. It never")
+    a("> asserts that a statement is faithful, vacuous, or proved. Every entry")
+    a("> is a local mechanical fact (file, line, evidence) or a typed refusal.")
     a("")
 
-    sb = res["scope_balance"]
-    a("## Scope balance")
+    a("## Summary")
     a("")
-    a("| metric | count |")
+    a("| metric | value |")
     a("|---|---|")
-    for k, v in sb.items():
-        a("| %s | %s |" % (k, v))
+    a("| files | %d |" % summ["files"])
+    a("| declarations | %d |" % summ["declarations"])
+    a("| findings (all) | %d |" % summ["findings"])
+    a("| detected | %d |" % summ["detected"])
+    a("| refusals | %d |" % summ["refusals"])
+    for k, v in sorted(summ["by_detector"].items()):
+        a("| findings: %s | %d |" % (k, v))
+    for k, v in sorted(summ["by_verdict"].items()):
+        a("| verdict: %s | %d |" % (k, v))
     a("")
 
-    man = res["declaration_manifest"]
-    a("## Declaration manifest")
+    for det, title in DETECTOR_TITLES.items():
+        rows = [f for f in res["findings"] if f["detector"] == det]
+        a("## %s" % title)
+        a("")
+        a(DETECTOR_BLURB.get(det, ""))
+        a("")
+        if not rows:
+            a("_no sites found by the lexical detectors._")
+            a("")
+            continue
+        a("| verdict | severity | kind | file:line | declaration | evidence |")
+        a("|---|---|---|---|---|---|")
+        for f in rows:
+            a("| %s | %s | %s | %s:%d | %s | %s |" % (
+                f["verdict"], f["severity"], f["kind"], f["file"], f["line"],
+                f["decl"] or "-", (f["evidence"] or "").replace("|", "\\|")[:90]))
+        a("")
+
+    a("## Typed refusals")
     a("")
-    a("| kind | count |")
-    a("|---|---|")
-    for k, v in sorted(man["counts"].items(), key=lambda kv: -kv[1]):
-        a("| %s | %s |" % (k, v))
-    a("")
-    a("Total declarations: **%d** (each carries logical-file index, line range, kind, and sha256 of its span and body)." % man["total"])
+    if not res["refusals"]:
+        a("_none._")
+    else:
+        a("The detector looked and could not decide, or had no input to look at.")
+        a("")
+        a("| detector | kind | file:line | declaration | why it refuses |")
+        a("|---|---|---|---|---|")
+        for f in res["refusals"]:
+            a("| %s | %s | %s:%d | %s | %s |" % (
+                f["detector"], f["kind"], f["file"], f["line"],
+                f["decl"] or "-", (f["reason"] or "").replace("|", "\\|")[:110]))
     a("")
 
-    a("## Results.* conjunct inventory")
-    a("")
-    a("| theorem | line | conjuncts | classified | refused | restatement |")
-    a("|---|---|---|---|---|---|")
-    for t in res["results"]["theorems"]:
-        cl = sum(1 for c in t["conjuncts"] if c["classification"] != "UNPARSED")
-        rf = t["conjunct_count"] - cl
-        a("| %s | %d | %d | %d | %d | %s |" % (
-            t["name"], t["start_line"], t["conjunct_count"], cl, rf,
-            ", ".join(t["restates"]) if t["is_restatement"] else "no"))
-    a("")
-
-    rs = res["restatement_sites"]
-    a("## type_of% sites")
-    a("")
-    a("%d type_of%% sites on %d lines: %d restatement sites in %d wrapper theorems, "
-      "%d term sites." % (rs["total_sites"], rs["distinct_lines"],
-                          rs["restatement_site_count"], len(rs["wrapper_theorems"]),
-                          rs["term_site_count"]))
-    a("")
-    for w in rs["wrapper_theorems"]:
-        a("- **%s** (line %d) restates: %s" % (w["name"], w["line"], ", ".join(w["restates"])))
-    for t in rs["term_sites"]:
-        a("- term site (line %d): type_of%% %s" % (t["line"], (t["target"] or "?")[:60]))
-    a("")
-
-    a("## Mathlib shadow check (typed refusals)")
-    a("")
-    a("| name | occurrences | declaring sites | verdict |")
-    a("|---|---|---|---|")
-    for e in res["shadow"]:
-        a("| %s | %d | %s | %s |" % (e["short_name"], e["occurrences"],
-                                     ", ".join(str(x) for x in e["declaring_sites"]) or "—",
-                                     e["verdict"]))
-    a("")
-
-    dg = res["degeneracy_candidates"]
-    a("## Degeneracy candidates (for human reading, never proof)")
-    a("")
-    a("%d candidate(s)." % len(dg))
-    a("")
-    for c in dg:
-        a("- **%s** @ line %s %s: %s" % (c["kind"], c["line"],
-                                         ("(" + c["name"] + ")") if c.get("name") else "",
-                                         c["text"][:70]))
-    a("")
-
-    esc = res["escape_inventory"]
-    a("## Escape / option inventory")
-    a("")
-    a("| construct | count |")
-    a("|---|---|")
-    for k in ["#eval", "run_cmd", "elab", "elab_rules", "macro", "syntax", "initialize",
-              "native_decide", "unsafe", "implemented_by", "extern", "axiom", "opaque",
-              "partial", "sorry"]:
-        a("| %s | %s |" % (k, esc["counts"].get(k)))
-    a("| partial (substring) | %s |" % esc["counts"].get("partial_substring"))
-    a("| set_option | %s |" % esc["set_option_total"])
-    a("")
-    a("Distinct set_option values:")
-    a("")
-    for d in esc["set_option_distinct"]:
-        a("- %s %s  x %d" % (d["option"], d["value"], d["count"]))
-    a("")
-    a("sorry by enclosing declaration kind (attribute/modifier aware): %s"
-      % json.dumps(res["sorry_by_kind"], sort_keys=True))
-    a("")
-
-    a("## Classical.epsilon (%d sites)" % len(res["epsilon"]))
-    a("")
-    a("Sites with predicate text (see JSON for full list):")
-    for e in res["epsilon"][:15]:
-        a("- line %d: %s" % (e["line"], e["predicate"][:80]))
-    a("")
-
-    r = res["root_inventory"]
-    a("## _root_. inventory")
-    a("")
-    a("%d uses: %d declaring, %d open, %d referencing." % (
-        r["total"], len(r["declaring"]), len(r["open"]), len(r["referencing"])))
-    for d in r["declaring"]:
-        a("- declaring @ %d: %s" % (d["line"], d["text"]))
-    a("")
-
-    cov = res["coverage"]
     a("## Coverage accounting")
     a("")
+    cov = res["coverage"]
     a("- lines: %d total, **%d touched**, **%d untouched** (%s%%)." % (
         cov["lines_total"], cov["lines_touched"], cov["lines_untouched"],
         cov["coverage_percent"]))
-    a("- conjuncts: %d total, %d classified, **%d refused/unparsed**." % (
-        cov["conjuncts_total"], cov["conjuncts_classified"], cov["conjuncts_refused"]))
+    a("- 'touched' means the tool referenced that line (a declaration header or")
+    a("  a finding site); it does not mean the line was semantically read.")
     a("")
 
-    a("## Regression vs hand-audit quoted lines")
+    if res.get("expectations"):
+        a("## Declaration expectations")
+        a("")
+        a("| declaration | expected | actual | match |")
+        a("|---|---|---|---|")
+        for e in res["expectations"]:
+            a("| %s | %d | %s | %s |" % (
+                e["name"], e["expected_line"], ",".join(map(str, e["actual_lines"])),
+                "OK" if e["match"] else "MISMATCH"))
+        a("")
+
+    a("## Inputs")
     a("")
-    a("| declaration | expected | actual | match |")
+    a("| file | sha256 | lines | declarations |")
     a("|---|---|---|---|")
-    for rg in res["regression"]:
-        a("| %s | %d | %s | %s |" % (rg["name"], rg["expected_line"],
-                                     ",".join(map(str, rg["actual_lines"])),
-                                     "OK" if rg["match"] else "MISMATCH"))
+    for i in res["inputs"]:
+        a("| %s | %s | %d | %d |" % (i["path"], i["sha256"][:16], i["lines"],
+                                     i["declarations"]))
     a("")
 
-    if res.get("scope_sim"):
-        a("## Scope simulator score (experimental, never a claim)")
-        a("")
-        ss = res["scope_sim"]
-        a("ground-truth base split: %d unambiguous, %d ambiguous, %d no-match." % (
-            ss["split"]["unambiguous"], ss["split"]["ambiguous"], ss["split"]["no_match"]))
-        for rule in ("A", "B", "C"):
-            rl = ss.get(rule, {})
-            a("- rule %s: %s%% correct (%d/%d unambiguous)." % (
-                rule, rl.get("percent"), rl.get("correct"), rl.get("unambiguous_tested")))
-        a("")
-
+    a("## Name-shadow probe (typed refusals only)")
+    a("")
+    a("| name | file | occurrences | declaring sites | verdict |")
+    a("|---|---|---|---|---|")
+    for e in res["shadow"]:
+        a("| %s | %s | %d | %s | %s |" % (
+            e["short_name"], e.get("file", "-"), e["occurrences"],
+            ", ".join(str(x) for x in e["declaring_sites"]) or "-", e["verdict"]))
+    a("")
     return "\n".join(lines)

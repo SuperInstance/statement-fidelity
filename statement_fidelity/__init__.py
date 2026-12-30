@@ -1,14 +1,14 @@
-"""statement-fidelity: a resolution-free, repeatable anatomy instrument for Lean 4 files.
+"""statement-fidelity: a general formal-claim audit instrument for Lean 4 projects.
 
-Reads a Lean 4 source file (typically a challenge file) and emits structural
-probes -- declaration manifest, conjunct inventory, restatement detection,
-degeneracy heuristics, escape/option inventory, and coverage accounting -- as
-JSON and Markdown. It deliberately does NOT resolve names; where an analysis
-would need name resolution it emits a typed refusal (INCONCLUSIVE or
-COULD-NOT-LOOK) and never a pass.
+Reads one Lean 4 file or a whole project directory and emits four detector
+families -- restatement, bundled hypotheses, vacuity, escape hatches -- as a
+machine-readable JSON report and a Markdown report.
 
-This is a heuristics instrument, not a proof checker. It never asserts that a
-statement is faithful or vacuous.
+The instrument is deliberately resolution-free. Where an analysis would need
+name resolution or elaboration to reach a conclusion it emits a typed refusal
+(INCONCLUSIVE: looked, could not decide; COULD-NOT-LOOK: no input) and never
+a pass. It is a heuristics instrument, not a proof checker: it never asserts
+that a statement is faithful or vacuous.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

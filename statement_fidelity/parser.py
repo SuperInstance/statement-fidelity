@@ -103,7 +103,9 @@ def split_signature(decl_san):
         body_marker = wheres[0]
         body_len = 5
     elif assigns:
-        body_marker = assigns[-1]
+        # The declaration's own ":=" is the FIRST depth-0 assignment; a later
+        # one may belong to the body (e.g. "have step : P := h").
+        body_marker = assigns[0]
         body_len = 2
     else:
         body_marker = len(decl_san)

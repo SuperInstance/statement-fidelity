@@ -1,0 +1,49 @@
+{
+  "note": "Regression baseline for the demo project: expected declaration lines.",
+  "declarations": [
+    {
+      "name": "base",
+      "line": 17
+    },
+    {
+      "name": "wrapper",
+      "line": 19
+    },
+    {
+      "name": "echo",
+      "line": 22
+    },
+    {
+      "name": "conditional",
+      "line": 26
+    },
+    {
+      "name": "asserts_package",
+      "line": 29
+    },
+    {
+      "name": "vacuous",
+      "line": 32
+    },
+    {
+      "name": "ex_falso",
+      "line": 33
+    },
+    {
+      "name": "trivially_true",
+      "line": 34
+    },
+    {
+      "name": "cheat",
+      "line": 37
+    },
+    {
+      "name": "witness",
+      "line": 41
+    },
+    {
+      "name": "assumes_witness",
+      "line": 43
+    }
+  ]
+}

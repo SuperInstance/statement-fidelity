@@ -1,0 +1,55 @@
+{
+  "provenance": "A short, hand-curated list of upstream (Mathlib-style) names that are easy to shadow in a Lean project. It is a heuristic prompt for a human reader, not a proof, and it is not Mathlib's export list.",
+  "limits": "Shadowing is a name-resolution question. This tool does not resolve names, so it cannot verdict a shadow; it reports lexical facts (occurrence counts and declaring-site line numbers for the short name) and always emits INCONCLUSIVE. A zero occurrence count rules out a same-spelling declaration but not shadowing of the concept under another name.",
+  "entries": [
+    {
+      "short_name": "Nat",
+      "namespace": "Nat",
+      "mathlib": "Nat (namespace)",
+      "why": "core namespace; a local Nat would silently change what Nat means."
+    },
+    {
+      "short_name": "Int",
+      "namespace": "Int",
+      "mathlib": "Int (namespace)",
+      "why": "core namespace; same risk as Nat."
+    },
+    {
+      "short_name": "Complex",
+      "mathlib": "Complex (namespace)",
+      "why": "the complex numbers."
+    },
+    {
+      "short_name": "Prime",
+      "namespace": "Nat",
+      "mathlib": "Nat.Prime",
+      "why": "core primality predicate."
+    },
+    {
+      "short_name": "riemannZeta",
+      "mathlib": "NumberTheory.LSeries.riemannZeta",
+      "why": "Mathlib's zeta function; a local shadow changes the meaning of any zeta-based claim."
+    },
+    {
+      "short_name": "RiemannHypothesis",
+      "mathlib": "NumberTheory.LSeries.RiemannHypothesis",
+      "why": "Mathlib's statement of RH; a local definition of the same name is easy to mistake for the upstream statement."
+    },
+    {
+      "short_name": "MeasureTheory",
+      "mathlib": "MeasureTheory (namespace)",
+      "why": "measure-theory namespace."
+    },
+    {
+      "short_name": "add_comm",
+      "namespace": "Nat",
+      "mathlib": "Nat.add_comm",
+      "why": "elementary arithmetic lemma; commonly redefined in teaching files."
+    },
+    {
+      "short_name": "Finset",
+      "mathlib": "Finset (namespace)",
+      "why": "finite-set namespace."
+    }
+  ]
+}

@@ -1,114 +1,179 @@
 # statement-fidelity
 
-A resolution-free, repeatable **anatomy instrument** for Lean 4 source files. It reads a
-file (typically a challenge file) and emits structural probes — a declaration manifest,
-conjunct inventory, restatement detection, degeneracy heuristics, escape/option inventory,
-and coverage accounting — as JSON and Markdown.
+A general **formal-claim audit instrument** for Lean 4 projects. It reads one Lean 4
+file or a whole project directory and reports four families of defects in the
+*statements* of a formal development, plus the escape hatches that make a proof
+look stronger than it is:
 
-**First paragraph, honestly:** this tool is a *heuristics probe, not a proof checker*. It
-never asserts that a statement is faithful or vacuous, it never resolves a name, and it
-never verdicts a shadow. Everything it reports is either a *local, mechanical fact*
-(counts, line ranges, hashes, lexical patterns) or a *candidate for a human reader*,
-labelled as such. Where an analysis would need name resolution to reach a conclusion it
-emits a **typed refusal** — INCONCLUSIVE (looked, could not decide) or COULD-NOT-LOOK
-(input absent) — and never a pass. There is no null distribution behind "a model said
-this definition looks faithful", so no e-value or p-value is attached to any finding;
-the output is structure, not numbers-with-confidence.
+| detector | what it looks for |
+|---|---|
+| `restatement` | a theorem whose statement is not the claim it is named for |
+| `bundled_hypothesis` | a `Prop` definition that packages several obligations and is then used as a hypothesis, or asserted as a conclusion |
+| `vacuity` | empty quantifiers and carriers, tautological conjuncts, `False` hypotheses, `True` conclusions |
+| `escape_hatch` | `sorry`, `axiom`, `native_decide`, `unsafe`, `skipKernelTC`, `Classical.epsilon` used as an assertion, and the softer option surface |
+
+**First paragraph, honestly.** This is a *heuristics probe, not a proof checker*. It
+never asserts that a statement is faithful, vacuous, or proved; it never resolves a
+name; it never verdicts a shadow. Every entry it reports is either a *local,
+mechanical fact* (file, line, evidence text) or a *candidate for a human reader*,
+labelled as such. Where an analysis would need name resolution or elaboration to
+reach a conclusion it emits a **typed refusal** -- `INCONCLUSIVE` (looked, could not
+decide) or `COULD-NOT-LOOK` (no input) -- and never a pass. There is no null
+distribution behind "a model said this looks faithful", so no e-value or p-value is
+attached to any finding: the output is structure, not numbers-with-confidence.
 
 ## Install / run
 
-Standard library only — Python 3.8+. No third-party imports.
+Standard library only -- Python 3.8+. No third-party imports, no Lean toolchain
+required.
 
-    python3 -m statement_fidelity <file.lean> --namespace Results --json out.json --markdown out.md
+    python3 -m statement_fidelity <file.lean | project_dir> [--json out.json] [--markdown out.md]
     python3 -m statement_fidelity --self-test          # runs tests/ with unittest
 
-Optional, experimental (see "Name resolution" below):
+Useful flags:
 
-    python3 -m statement_fidelity <file.lean> --names names-Results.txt --scope-sim
+    --expectations FILE.json   regression baseline: expected declaration name/line pairs
+    --shadow-data FILE.json     override the curated upstream-name list
+    --fail-on {none,findings,refusals}   exit non-zero when findings or refusals are present
+    --quiet                    do not print the Markdown report
 
-## What each analysis establishes — and does not
+The tool works on any Lean 4 project: point it at a directory and every `.lean`
+file under it is analysed (skipping `.lake`, `.git`, `build`, `__pycache__`,
+`node_modules`, `.venv`).
 
-### 1. Conjunct inventory
-Splits each named theorem's statement (in the target namespace) into top-level conjuncts
-on the Unicode logical-and (U+2227) at bracket depth 0, records the source line of each,
-and classifies each conjunct as NAMED-DEF, NAMED-DEF-APPLIED, type_of%-RESTATEMENT,
-EXTERNAL (underscore-root-prefixed), or UNPARSED.
+## What each detector establishes -- and does not
 
-- **Establishes:** how many logical-and-separated clauses a statement has, and where they
-  sit in the file — the raw material for coverage accounting.
-- **Does not establish:** Lean's binding structure. The split is *lexical*: a logical-and
-  inside a forall-binder type would be mis-split (none occur in the gln challenge's 29
-  results), and a forall-wrapped A and B stays as one segment until its body's logical-and.
-  It is not a Lean AST.
+### 1. Restatement detectors
 
-### 2. Restatement detection (type_of%)
-Counts type_of% *sites* and distinguishes a **wrapper theorem** (a theorem whose whole
-statement is a conjunction of type_of% at-name clauses) from **type_of% on a term**
-(type_of% of an expression). On the gln file: 12 sites on 7 lines — 10 in the 5 wrapper
-theorems (grandRiemann, ramanujan, riemannForMotives, automorphyOfMotives,
-eigenvalueOneQuarter), 2 on terms (shtukas_definition, arthurForm).
+* `TYPE_OF_WRAPPER` -- the statement is a conjunction of `type_of% @X` clauses.
+  The theorem states other declarations' types and carries no mathematics of its own.
+* `TYPE_OF_RESTATEMENT_CONJUNCT` -- a `type_of%` clause inside a larger statement.
+* `STATEMENT_MIRRORS_DECL` -- the whole statement is the name of another
+  declaration in the same project, so the theorem restates it.
+* `PROOF_ECHO` -- the proof term is a single hypothesis of the statement
+  (`by exact h` where `h` is one of the theorem's own binders). The theorem adds
+  nothing to its hypothesis.
+* `SINGLE_TERM_PROOF` -- the proof is a single term. This may still be a real
+  proof (by definition, for instance), so it is reported as a reading prompt
+  (severity `low`), and as a typed refusal when the term cannot be resolved.
 
-- **Establishes:** that a theorem is *syntactically* exactly the type of other named
-  theorems, and names what it restates.
-- **Does not establish:** that the restated theorems themselves are faithful. A wrapper is
-  only as faithful as the theorems it wraps.
+The splitter is **binder-aware**: a logical-and inside a binder *type*
+(`forall x : P and Q, R x`) is never mistaken for a top-level conjunct, and
+implication splitting is right-associative (`A -> B -> C` has antecedent `A`).
 
-### 3. Mathlib shadow check — refusals only
-For a small curated list (shipped in data/mathlib_shadow.json), reports lexical facts:
-how often the short name occurs (word-boundary), the dotted name's occurrences, and the
-lines where the short name is *declared*. Every verdict is INCONCLUSIVE.
+### 2. Bundled-hypothesis detectors
 
-- **Provenance:** the list is curated by hand from the two fleet reports
-  (gln-statement-audit.md, gln-challenge-file-scan.md) — the names they reasoned about.
-- **Limits:** shadowing is a name-resolution question and this tool does not resolve names,
-  so it cannot say "shadowed" or "not shadowed". A zero occurrence count rules out a
-  same-spelling declaration but not shadowing of the concept under another name. Namespace
-  reopening (namespace Complex) is not treated as a declaration site.
+The pattern this family exists for: a `Prop` definition whose body packages
+several obligations under one name, which is then used as a hypothesis -- so that
+a reader who does not open the definition under-reads the strength of the claim.
 
-### 4. Degeneracy heuristics — candidates, never proof
-Flags, for human reading: a predicate whose body is literally True or "fun ... => True";
-a structure/class with no fields; a type whose carrier mentions Empty/PEmpty/Fin 0;
-a forall over Empty/PEmpty/Fin 0; a literal False hypothesis; a literal True conclusion.
-Each is labelled a *candidate*; the tool never claims vacuity.
+* `BUNDLED_HYPOTHESIS` -- a bundled `Prop` definition appears in a hypothesis
+  position (a binder type, or the antecedent of an implication).
+* `BUNDLED_ASSERTION` -- the same definition is asserted as a conclusion.
+* `CONJUNCTED_HYPOTHESIS` -- one hypothesis is an unnamed conjunction, so several
+  obligations sit in a single blob.
+* `BUNDLE_NAME_AMBIGUOUS` -- the name is declared more than once in the project.
+* `BUNDLE_STRENGTH_UNRESOLVED` (refusal) -- the tool found a bundle but cannot
+  check how many obligations it actually packages; that needs elaboration.
 
-### 5. Escape / option inventory
-Counts #eval, run_cmd, elab, elab_rules, macro, syntax, initialize, native_decide,
-unsafe, implemented_by, extern, axiom, opaque, partial (keyword, not substring), sorry,
-and every distinct set_option with its value — all on comment- and string-stripped text,
-so a construct inside a comment is not an escape. Also reports sorry by enclosing
-declaration kind (attribute/modifier aware) and the 55 Classical.epsilon sites with
-predicate text, and the underscore-root inventory split into declaring / open /
-referencing.
+Bundles are graded: a body with a top-level conjunction is reported at severity
+`high` (several obligations are visible), a body with an existential at `medium`
+(the content is hidden behind a name and an existential), and the strength of each
+bundle is separately refused rather than guessed.
 
-### 6. Coverage accounting — a number
-Reports (a) how many conjuncts were classified vs refused (UNPARSED), and (b) how many of
-the file's lines were touched by *any* analysis vs never touched. "Touched" is defined
-precisely: declaration header lines, Results-statement/conjunct lines, and every probe-hit
-line (escape keywords, set_option, Classical.epsilon, underscore-root, degeneracy). It does
-**not** mean those lines were semantically read — it means the tool referenced them. The
-complement is what the tool did not look at, which matters more than any single finding.
+### 3. Vacuity detectors
 
-### Declaration manifest (also emitted)
-Every declaration with its logical-file (new_file) index, line range, kind, short name,
-and the sha256 of both its span and its body text — a re-checkable manifest a third party
-can diff against a future revision. Declaration boundaries use a column-0 rule (top-level
-commands are at column 0; bodies are indented), validated against six hand-audit line
-numbers in the regression table.
+* `EMPTY_QUANTIFIER` -- a quantifier over `Empty`, `PEmpty` or `Fin 0`.
+* `EMPTY_BINDER_TYPE` -- a hypothesis ranging over an empty type.
+* `EMPTY_STRUCTURE` -- a `structure`/`class` with no fields.
+* `TAUTOLOGICAL_CONJUNCT` -- the same conjunct twice in one statement.
+* `TRUE_CONJUNCT`, `TRUE_CONCLUSION` -- a literal `True` that contributes nothing.
+* `FALSE_HYPOTHESIS` -- an implication whose antecedent contains `False`.
+* `CARRIER_EMPTYNESS_UNKNOWN` (refusal) -- the tool quantifies over a type it
+  cannot show to be inhabited, so it refuses instead of guessing.
 
-## Name resolution — refused, and why
+### 4. Escape-hatch detectors
 
-The challenge file cannot be name-recovered by text analysis: it has 851 namespace lines,
-929 "end <name>" lines, 1489 bare end lines, and 1005 section lines, and two plausible
-scope rules both mis-name def Ramanujan. The ground truth is names-Results.txt (3,891
-elaborated names; 1,288 distinct proof-obligation base declarations). The optional
---scope-sim flag scores three naive scope rules against those 1,288 names and *reports the
-score* — it never asserts the simulator works. (On the gln file, rules A/B/C score about
-55%/84%/84% against the unambiguous subset — confirmation that textual recovery is not
-reliable, not a claim that it is.)
+* `SORRY`, `AXIOM_DECL`, `NATIVE_DECIDE`, `UNSAFE`, `SKIP_KERNEL_TC` --
+  reported with the enclosing declaration.
+* `EPSILON_WITNESS` -- a `Classical.epsilon` site. `Classical.epsilon` returns
+  *some* element satisfying the predicate if one exists and an arbitrary element
+  otherwise; it does not prove the predicate.
+* `EPSILON_AS_ASSERTION` -- the epsilon-chosen term is then used inside a
+  statement, i.e. the statement asserts what the epsilon call never established.
+* `EPSILON_PREDICATE_UNRESOLVED` (refusal) -- whether the chosen element
+  satisfies the predicate needs elaboration.
+* `PARTIAL`, `IMPLEMENTED_BY`, `OPAQUE`, `RESOURCE_OPTION` -- the softer
+  option surface, recorded for the reader.
 
-## Next steps (documented, not implemented here)
+Everything is matched on comment- and string-stripped text, so a construct
+mentioned in a comment is not an escape.
 
-A durable Rust form composing honest-core (domain-separated SHA-256 chain over the report)
-and tick-tape (two-run identity check, first-differing-tick compare) is the intended
-long-term shape; a hash chain over this report's records is the natural next step for this
-Python prototype. This repo implements the *structure* only.
+### Name-shadow probe (typed refusals only)
+
+For a short curated list of upstream names (`statement_fidelity/data/shadow_names.json`,
+overridable with `--shadow-data`) the tool reports lexical facts: how often the
+short name occurs, and the lines where it is declared. Every verdict is
+`INCONCLUSIVE`: shadowing is a name-resolution question and this tool does not
+resolve names.
+
+## Output
+
+`--json` writes a machine-readable report (schema `statement-fidelity/2`):
+
+    {
+      "schema": "statement-fidelity/2",
+      "meta": {...},
+      "inputs": [{"path", "sha256", "lines", "declarations"}],
+      "summary": {"findings", "detected", "refusals", "by_detector", "by_verdict", ...},
+      "findings": [{"detector", "kind", "verdict", "severity", "file", "line",
+                    "decl", "evidence", "detail", "reason"}],
+      "refusals": [ ... the findings whose verdict is not DETECTED ... ],
+      "declarations": [...],
+      "shadow": [...],
+      "coverage": {...},
+      "expectations": [...]
+    }
+
+Each finding carries a `reason`: why it was reported *and* what it does not
+establish. `--markdown` renders the same content for a human reader.
+
+## Coverage accounting
+
+The report states how many lines of the project the tool referenced at all
+(declaration headers and finding sites) and how many it never looked at. "Touched"
+means the tool referenced the line, not that it was semantically read. The
+complement is what the tool did not look at, which matters more than any single
+finding.
+
+## Example project
+
+`examples/demo-project/Demo.lean` is a small synthetic Lean file that exercises
+every detector family, with `examples/expectations.json` as a regression
+baseline:
+
+    python3 -m statement_fidelity examples/demo-project \
+        --expectations examples/expectations.json --markdown /tmp/audit.md
+
+The example is synthetic on purpose: this repository ships no third-party
+material. The instrument was developed against an internal audit of a large Lean
+challenge file, and that audit is not distributed here.
+
+## Known limits
+
+* No name resolution, no elaboration, no Lean toolchain: every verdict is a
+  lexical fact or a refusal.
+* The conjunction splitter is lexical. It is binder-aware for `forall` regions
+  and for parenthesised binder types, but it does not model Lean's binder
+  precedences in full.
+* Bundle strength, carrier emptiness, and epsilon predicates are exactly the
+  questions that need elaboration -- so they are refused, not answered.
+* The shadow probe needs an explicit list of names; it is a prompt for a human
+  reader, not a check.
+
+## Development
+
+    python3 -m statement_fidelity --self-test     # unittest, 29 tests
+    python3 -m pytest tests -q                    # same suite under pytest
+
+Python 3.8+, standard library only.
